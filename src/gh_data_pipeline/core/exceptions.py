@@ -1,90 +1,75 @@
-# src/gh_data_pipeline/core/exceptations.py
+
+# src/gh_data_pipeline/core/exceptions.py
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any
 
+
+# ---------------------------------------------------------
+# Base application exception
+# ---------------------------------------------------------
 
 class BaseExceptionError(Exception):
     """
-    Base expection for the github data pipeline project.
+    Base exception for the GitHub data pipeline.
 
-    All other custom execptions are to be inherited from this 
-    exception class.
+    All application-specific exceptions inherit from this class.
     """
+
+    DEFAULT_CODE = "APPLICATION_ERROR"
+
     def __init__(
-        self, 
-        message: str, 
-        *, 
-        code: Optional[str] = None,
-        details: Optional[dict[str, Any]] = None,
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(
-        message, 
-        )
+        super().__init__(message)
 
         self._message = message
-        self._code = code
-        self._details = details or {}
+        self._code = code or self.DEFAULT_CODE
+        self._details = dict(details) if details is not None else {}
+
+    @property
+    def message(self) -> str:
+        return self._message
+
+    @property
+    def code(self) -> str:
+        return self._code
+
+    @property
+    def details(self) -> dict[str, Any]:
+        return self._details.copy()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a structured representation of the exception."""
+
+        return {
+            "type": type(self).__name__,
+            "message": self.message,
+            "code": self.code,
+            "details": self.details,
+        }
 
     def __str__(self) -> str:
-        return f"{self._message} (code={self._code}, \
-            details={self._details})"
+        return (
+            f"{self._message} "
+            f"(code={self._code}, details={self._details})"
+        )
 
+
+# ---------------------------------------------------------
+# External API exceptions
+# ---------------------------------------------------------
 
 class ExternalAPIError(BaseExceptionError):
-    """Base class for all external API related errors."""
-    pass
+    """Base class for external API-related errors."""
 
-
-class RateLimitError(ExternalAPIError):
-    """Raised when API rate limit is exceeded."""
-    def __init__(
-            self, 
-            reset_time: Optional[float] = None, 
-            **kwargs,
-    ) -> None: 
-        super().__init__(
-           message="GitHub API rate limit exceeded", 
-           code="RATE_LIMIT_EXCEEDED", 
-           details={"reset_time": reset_time},
-           **kwargs,
-        )
-
-
-class NotFoundError(ExternalAPIError):
-    """Raised when a resource is not found (404)."""
-    def __init__(
-            self,
-            resource: Optional[str] = None,
-            **kwargs,
-    ) -> None:
-        super().__init__(
-            message=f"{resource or 'Resource'} not found",
-            code="NOT_FOUND", 
-            details={"resource": resource}, 
-            **kwargs,
-        )
-
-
-class APITimeoutError(ExternalAPIError):
-    """Raised when request times out."""
-    def __init__(self, **kwargs) -> None:
-        super().__init__(
-            message="GitHub API request timed out", 
-            code="TIMEOUT", 
-            **kwargs,
-        )
-
-
-class NetworkError(ExternalAPIError):
-    """Raised for network-related issues."""
-    def __init__(self, **kwargs) -> None:
-        super().__init__(
-            message="Network error while calling GitHub API",
-            code="NETWORK_ERROR", 
-            **kwargs,
-        )        
+    DEFAULT_CODE = "EXTERNAL_API_ERROR"
 
 
 class GitHubAPIError(ExternalAPIError):
@@ -93,15 +78,114 @@ class GitHubAPIError(ExternalAPIError):
     by a more specific exception.
     """
 
+    DEFAULT_CODE = "GITHUB_API_ERROR"
+
     def __init__(
         self,
         status_code: int,
         message: str = "GitHub API request failed",
-        **kwargs,
+        **kwargs: Any,
     ) -> None:
+        self.status_code = status_code
+
+        details = kwargs.pop("details", None) or {}
+        details = {
+            **details,
+            "status_code": status_code,
+        }
+
         super().__init__(
             message=message,
-            code="GITHUB_API_ERROR",
-            details={"status_code": status_code},
+            code=self.DEFAULT_CODE,
+            details=details,
+            **kwargs,
+        )
+
+
+# ---------------------------------------------------------
+# GitHub rate-limit exception
+# ---------------------------------------------------------
+
+class RateLimitError(GitHubAPIError):
+    """Raised when GitHub API rate limits are exceeded."""
+
+    DEFAULT_CODE = "RATE_LIMIT_EXCEEDED"
+
+    def __init__(
+        self,
+        status_code: int,
+        retry_after: int | None = None,
+        reset_at: datetime | None = None,
+    ) -> None:
+        self.retry_after = retry_after
+        self.reset_at = reset_at
+
+        super().__init__(
+            status_code=status_code,
+            message="GitHub API rate limit exceeded.",
+        )
+
+        self._code = self.DEFAULT_CODE
+
+        self._details.update(
+            {
+                "retry_after": retry_after,
+                "reset_at": (
+                    reset_at.isoformat()
+                    if reset_at is not None
+                    else None
+                ),
+            }
+        )
+
+
+# ---------------------------------------------------------
+# Resource exceptions
+# ---------------------------------------------------------
+
+class NotFoundError(ExternalAPIError):
+    """Raised when a requested resource is not found."""
+
+    DEFAULT_CODE = "NOT_FOUND"
+
+    def __init__(
+        self,
+        resource: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            message=f"{resource or 'Resource'} not found",
+            code=self.DEFAULT_CODE,
+            details={"resource": resource},
+            **kwargs,
+        )
+
+
+# ---------------------------------------------------------
+# Network exceptions
+# ---------------------------------------------------------
+
+class APITimeoutError(ExternalAPIError):
+    """Raised when an API request times out."""
+
+    DEFAULT_CODE = "TIMEOUT"
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            message="GitHub API request timed out",
+            code=self.DEFAULT_CODE,
+            **kwargs,
+        )
+
+
+class NetworkError(ExternalAPIError):
+    """Raised for network-related issues."""
+
+    DEFAULT_CODE = "NETWORK_ERROR"
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            message="Network error while calling GitHub API",
+            code=self.DEFAULT_CODE,
             **kwargs,
         )
